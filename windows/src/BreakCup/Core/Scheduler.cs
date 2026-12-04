@@ -50,6 +50,12 @@ namespace BreakCup.Core
         public WorkResetReason LastResetReason { get; private set; }
         public BreakSettings Settings { get; set; }
 
+        /// <summary>当前阶段从何时开始，两台电脑同步时据此判断谁的变化更新</summary>
+        public DateTime PhaseChangedAt { get; private set; }
+
+        /// <summary>最近一次在本机手动「重新计时」的时刻；跟随另一台重新计时不算</summary>
+        public DateTime? ManualRestartAt { get; private set; }
+
         private DateTime lastTick;
         private DateTime? lockedSince;
         private DateTime? mediaFreeSince;
@@ -63,6 +69,7 @@ namespace BreakCup.Core
             Phase = new BreakPhase.Working(now);
             LastResetReason = WorkResetReason.Launched;
             lastTick = now;
+            PhaseChangedAt = now;
         }
 
         public bool IsResting => Phase is BreakPhase.Resting;
@@ -96,9 +103,11 @@ namespace BreakCup.Core
                 {
                     case BreakPhase.Warning w:
                         Phase = new BreakPhase.Working(w.Since);
+                        PhaseChangedAt = now;
                         break;
                     case BreakPhase.Deferred d:
                         Phase = new BreakPhase.Working(d.Since);
+                        PhaseChangedAt = now;
                         break;
                 }
                 return;
@@ -173,12 +182,52 @@ namespace BreakCup.Core
             BeginRest(now);
         }
 
-        /// <summary>手动「重新计时」</summary>
-        public void RestartWork(DateTime now)
+        /// <summary>手动「重新计时」；fromPeer 表示是跟着另一台重新计时，不再回传给对方</summary>
+        public void RestartWork(DateTime now, bool fromPeer = false)
         {
             if (IsResting) return;
             lastTick = now;
             ResetWork(now, WorkResetReason.Manual);
+            if (!fromPeer) ManualRestartAt = now;
+        }
+
+        /// <summary>
+        /// 跟着另一台进入预告，到点同一时刻休息。已在预告中只把休息时刻提前到较早的那个。
+        /// 返回是否从计时或推迟进入了预告。
+        /// </summary>
+        public bool FollowWarning(DateTime restAt, DateTime now)
+        {
+            switch (Phase)
+            {
+                case BreakPhase.Working w:
+                    return EnterFollowedWarning(w.Since, restAt, now);
+                case BreakPhase.Deferred d:
+                    return EnterFollowedWarning(d.Since, restAt, now);
+                case BreakPhase.Warning w when restAt < w.RestAt:
+                    Phase = new BreakPhase.Warning(w.Since, restAt);
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>跟着另一台休息，同一时刻结束；已在休息或对方的休息已过点时不动</summary>
+        public bool FollowRest(DateTime startedAt, DateTime until, DateTime now)
+        {
+            if (IsResting || until <= now) return false;
+            lastTick = now;
+            Phase = new BreakPhase.Resting(startedAt, until);
+            PhaseChangedAt = now;
+            mediaFreeSince = null;
+            return true;
+        }
+
+        private bool EnterFollowedWarning(DateTime since, DateTime restAt, DateTime now)
+        {
+            Phase = new BreakPhase.Warning(since, restAt);
+            PhaseChangedAt = now;
+            mediaFreeSince = null;
+            return true;
         }
 
         /// <summary>距离进入休息还有多少秒；会议推迟和休息中返回 null</summary>
@@ -204,6 +253,7 @@ namespace BreakCup.Core
         private void ResetWork(DateTime now, WorkResetReason reason)
         {
             Phase = new BreakPhase.Working(now);
+            PhaseChangedAt = now;
             LastResetReason = reason;
             mediaFreeSince = null;
         }
@@ -212,6 +262,7 @@ namespace BreakCup.Core
         {
             if (Phase is BreakPhase.Deferred) return;
             Phase = new BreakPhase.Deferred(since, now);
+            PhaseChangedAt = now;
             mediaFreeSince = null;
         }
 
@@ -227,12 +278,14 @@ namespace BreakCup.Core
                 // 正常路径下 now ≈ since + 工作时长 - 预告时长；
                 // 会议推迟或把工作时长调短后，也保证给满一个预告时长
                 Phase = new BreakPhase.Warning(since, now.AddSeconds(Settings.WarningSeconds));
+                PhaseChangedAt = now;
             }
         }
 
         private void BeginRest(DateTime now)
         {
             Phase = new BreakPhase.Resting(now, now.AddSeconds(Settings.RestSeconds));
+            PhaseChangedAt = now;
             mediaFreeSince = null;
         }
 

@@ -58,6 +58,7 @@ namespace BreakCup.UI
         private string detail = "";
         private string meetingHint = "";
         private string screenSaverHint = "";
+        private string syncHint = "";
         private int todayRestCount;
         private bool launchAtLogin;
         private string? loginItemNote;
@@ -106,6 +107,8 @@ namespace BreakCup.UI
         public string MeetingHint { get => meetingHint; private set => Set(ref meetingHint, value); }
         /// <summary>「休息结束后启动屏幕保护」的悬停说明，带上当前的屏保和密码设置</summary>
         public string ScreenSaverHint { get => screenSaverHint; private set => Set(ref screenSaverHint, value); }
+        /// <summary>「与另一台电脑同步」的悬停说明，带上当前连接状态</summary>
+        public string SyncHint { get => syncHint; set => Set(ref syncHint, value); }
         public int TodayRestCount { get => todayRestCount; set => Set(ref todayRestCount, value); }
         public bool LaunchAtLogin { get => launchAtLogin; private set => Set(ref launchAtLogin, value); }
         public string? LoginItemNote { get => loginItemNote; private set => Set(ref loginItemNote, value); }
@@ -204,6 +207,7 @@ namespace BreakCup.UI
         }
         public void SetResetWhenAway(bool value) => Mutate(s => s.ResetWhenAway = value);
         public void SetDeferWhenMediaInUse(bool value) => Mutate(s => s.DeferWhenMediaInUse = value);
+        public void SetSyncEnabled(bool value) => Mutate(s => s.SyncEnabled = value);
 
         public void SetLaunchAtLogin(bool enabled)
         {

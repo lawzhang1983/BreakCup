@@ -1,5 +1,6 @@
 import AppKit
 import BreakCupCore
+import SystemConfiguration
 
 /// 应用总控：每秒采集一次系统状态，推进调度状态机，再把界面对齐到当前阶段。
 @MainActor
@@ -17,6 +18,11 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var napGuard: NSObjectProtocol?
     private var overlayShownForRest = false
     private var lastMediaState: MediaState?
+    private let sync = SyncServer()
+    private var link = PeerLink()
+    private var peerConnected = false
+    /// 「系统设置 › 通用 › 关于本机」里的电脑名；Host.current() 会做反向解析，可能卡住主线程，不用它
+    private let hostName = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
 
     override init() {
         let settings = store.load()
@@ -41,6 +47,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         statusBar = StatusBarController(model: model)
 
         activity.start { [weak self] in self?.tick() }
+        updateSync(scheduler.settings)
 
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -65,15 +72,76 @@ final class AppController: NSObject, NSApplicationDelegate {
             Log.write("设备占用：\(mediaState.summary)")
             lastMediaState = mediaState
         }
-        let environment = ActivityEnvironment(
+        let local = ActivityEnvironment(
             idleSeconds: activity.idleSeconds(),
             mediaInUse: mediaState.inUse,
             screenLocked: activity.isScreenLocked
         )
+        var environment = local
+        if sync.isRunning {
+            // 先按另一台的状态跟随（休息、重新计时、预告），再用两台合起来的环境推进本机
+            if let latest = sync.latestPeer() { link.receive(latest.state, at: latest.receivedAt) }
+            if let follow = link.follow(into: &scheduler, now: now), let peer = link.peer {
+                Log.write("跟着 \(peer.host) \(follow.logText)")
+            }
+            environment = link.merge(local, now: now)
+            noteConnection(now: now)
+        }
         scheduler.tick(now: now, environment: environment)
         reconcile()
+        if sync.isRunning {
+            sync.publish(PeerWire.encode(PeerState.snapshot(of: scheduler, environment: local, host: hostName, now: now)))
+        }
         model.refresh(scheduler: scheduler, media: mediaState, now: now)
+        let hint = syncHint(now: now)
+        if model.syncHint != hint { model.syncHint = hint }
         statusBar?.refresh()
+    }
+
+    // MARK: - 两台电脑同步
+
+    private func updateSync(_ settings: BreakSettings) {
+        if settings.syncEnabled && !settings.syncToken.isEmpty {
+            sync.start(token: settings.syncToken)
+        } else if sync.isRunning {
+            sync.stop()
+            link = PeerLink()
+            peerConnected = false
+            Log.write("同步已关闭，本机独立计时")
+        }
+    }
+
+    private func noteConnection(now: Date) {
+        let connected = link.isConnected(now: now)
+        guard connected != peerConnected else { return }
+        peerConnected = connected
+        let name = link.peer?.host ?? "另一台电脑"
+        Log.write(connected ? "已与 \(name) 同步" : "与 \(name) 断开，本机独立计时")
+    }
+
+    private func syncHint(now: Date) -> String {
+        var lines = [
+            "两台电脑同时预告、同时休息，在任一台点「重新计时」两台一起生效",
+            "两台都没人碰才算离开，任一台在开会都先不休息"
+        ]
+        let settings = scheduler.settings
+        if !settings.syncEnabled {
+            return lines.joined(separator: "\n")
+        }
+        if settings.syncToken.isEmpty {
+            lines.append("还没设同步口令：defaults write com.lawzhang.breakcup syncToken <口令>，两台填同一个")
+        } else if let failure = sync.lastFailure {
+            lines.append(failure)
+        } else if link.isConnected(now: now), let peer = link.peer {
+            lines.append("已连上 \(peer.host)")
+            if peer.workMinutes != settings.workMinutes || peer.restMinutes != settings.restMinutes {
+                lines.append("两台的时长不一样：\(peer.host) 是 \(BreakFormat.minutes(peer.workMinutes)) / \(BreakFormat.minutes(peer.restMinutes))")
+            }
+        } else {
+            let address = SyncServer.tailscaleAddress().map { "\($0):\(PeerWire.defaultPort)" } ?? "Tailscale 地址:\(PeerWire.defaultPort)"
+            lines.append("等另一台电脑连过来，本机地址 \(address)")
+        }
+        return lines.joined(separator: "\n")
     }
 
     private func reconcile() {
@@ -106,9 +174,14 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func apply(settings: BreakSettings) {
-        let clean = settings.sanitized()
+        var clean = settings.sanitized()
+        // 同步地址和口令只从 defaults 写入，面板改不了：以存储里的为准，运行中写进去的口令不会被面板上的旧值覆盖
+        let stored = store.load()
+        clean.syncPeer = stored.syncPeer
+        clean.syncToken = stored.syncToken
         store.save(clean)
         scheduler.settings = clean
+        updateSync(clean)
         if model.settings != clean {
             model.settings = clean
         }
@@ -157,11 +230,46 @@ struct RestLog {
     }
 }
 
-/// 标准输出日志：从终端直接运行可执行文件时便于观察
+/// 运行日志写到 ~/Library/Logs/BreakCup/breakcup.log，超过 512 KB 轮换一次；同时打到标准输出，
+/// 从终端直接运行可执行文件时便于观察。与 Windows 版 Log 对应。
 enum Log {
+    private static let lock = NSLock()
+    private static let folder = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/BreakCup", isDirectory: true)
+    static let fileURL = folder.appendingPathComponent("breakcup.log")
+
     static func write(_ message: String) {
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        print("[歇一杯 \(stamp)] \(message)")
-        fflush(stdout)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let line = "[歇一杯 \(formatter.string(from: Date()))] \(message)\n"
+        lock.withLock {
+            print(line, terminator: "")
+            fflush(stdout)
+            let manager = FileManager.default
+            try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            if let size = (try? manager.attributesOfItem(atPath: fileURL.path))?[.size] as? Int, size > 512 * 1024 {
+                let old = fileURL.appendingPathExtension("1")
+                try? manager.removeItem(at: old)
+                try? manager.moveItem(at: fileURL, to: old)
+            }
+            if let handle = try? FileHandle(forWritingTo: fileURL) {
+                handle.seekToEndOfFile()
+                handle.write(Data(line.utf8))
+                try? handle.close()
+            } else {
+                try? Data(line.utf8).write(to: fileURL)
+            }
+        }
+    }
+}
+
+extension PeerLink.Follow {
+    /// 日志里「跟着 xxx」后面那半句
+    var logText: String {
+        switch self {
+        case .warning: return "进入预告"
+        case .rest: return "开始休息"
+        case .restart: return "重新计时"
+        }
     }
 }

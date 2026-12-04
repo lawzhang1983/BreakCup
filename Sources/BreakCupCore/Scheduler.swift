@@ -42,6 +42,10 @@ public struct BreakScheduler: Sendable {
     public private(set) var phase: BreakPhase
     public private(set) var lastResetReason: WorkResetReason
     public var settings: BreakSettings
+    /// 当前阶段从何时开始，两台电脑同步时据此判断谁的变化更新
+    public private(set) var phaseChangedAt: Date
+    /// 最近一次在本机手动「重新计时」的时刻；跟随另一台重新计时不算
+    public private(set) var manualRestartAt: Date?
 
     private var lastTick: Date
     private var lockedSince: Date?
@@ -55,6 +59,7 @@ public struct BreakScheduler: Sendable {
         self.phase = .working(since: now)
         self.lastResetReason = .launched
         self.lastTick = now
+        self.phaseChangedAt = now
     }
 
     public var isResting: Bool {
@@ -85,6 +90,7 @@ public struct BreakScheduler: Sendable {
             switch phase {
             case let .warning(since, _), let .deferred(since, _):
                 phase = .working(since: since)
+                phaseChangedAt = now
             default:
                 break
             }
@@ -143,11 +149,41 @@ public struct BreakScheduler: Sendable {
         beginRest(now)
     }
 
-    /// 手动「重新计时」
-    public mutating func restartWork(now: Date) {
+    /// 手动「重新计时」；`fromPeer` 表示是跟着另一台重新计时，不再回传给对方
+    public mutating func restartWork(now: Date, fromPeer: Bool = false) {
         guard !isResting else { return }
         lastTick = now
         resetWork(now, reason: .manual)
+        if !fromPeer { manualRestartAt = now }
+    }
+
+    /// 跟着另一台进入预告，到点同一时刻休息。已在预告中只把休息时刻提前到较早的那个。
+    /// 返回是否从计时或推迟进入了预告。
+    @discardableResult
+    public mutating func followWarning(restAt: Date, now: Date) -> Bool {
+        switch phase {
+        case let .working(since), let .deferred(since, _):
+            phase = .warning(since: since, restAt: restAt)
+            phaseChangedAt = now
+            mediaFreeSince = nil
+            return true
+        case let .warning(since, mine):
+            if restAt < mine { phase = .warning(since: since, restAt: restAt) }
+            return false
+        case .resting:
+            return false
+        }
+    }
+
+    /// 跟着另一台休息，同一时刻结束；已在休息或对方的休息已过点时不动
+    @discardableResult
+    public mutating func followRest(startedAt: Date, until: Date, now: Date) -> Bool {
+        guard !isResting, until > now else { return false }
+        lastTick = now
+        phase = .resting(startedAt: startedAt, until: until)
+        phaseChangedAt = now
+        mediaFreeSince = nil
+        return true
     }
 
     /// 距离进入休息还有多少秒；会议推迟和休息中返回 nil
@@ -179,6 +215,7 @@ public struct BreakScheduler: Sendable {
 
     private mutating func resetWork(_ now: Date, reason: WorkResetReason) {
         phase = .working(since: now)
+        phaseChangedAt = now
         lastResetReason = reason
         mediaFreeSince = nil
     }
@@ -186,6 +223,7 @@ public struct BreakScheduler: Sendable {
     private mutating func deferRest(since: Date, now: Date) {
         if case .deferred = phase { return }
         phase = .deferred(since: since, deferredAt: now)
+        phaseChangedAt = now
         mediaFreeSince = nil
     }
 
@@ -197,11 +235,13 @@ public struct BreakScheduler: Sendable {
             // 正常路径下 now ≈ since + 工作时长 - 预告时长；
             // 会议推迟或把工作时长调短后，也保证给满一个预告时长
             phase = .warning(since: since, restAt: now.addingTimeInterval(settings.warningSeconds))
+            phaseChangedAt = now
         }
     }
 
     private mutating func beginRest(_ now: Date) {
         phase = .resting(startedAt: now, until: now.addingTimeInterval(settings.restSeconds))
+        phaseChangedAt = now
         mediaFreeSince = nil
     }
 }

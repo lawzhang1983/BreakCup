@@ -258,7 +258,14 @@ namespace BreakCup.UI
             FrameworkElement layer;
             if (image != null)
             {
-                layer = new Image { Source = image, Stretch = Stretch.UniformToFill };
+                // 居中裁切，和 Mac 版 scaledToFill 一样取壁纸中间那块；竖屏时左右多出来的部分各裁一半
+                layer = new Image
+                {
+                    Source = image,
+                    Stretch = Stretch.UniformToFill,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
                 RenderOptions.SetBitmapScalingMode(layer, BitmapScalingMode.Linear);
             }
             else
@@ -272,9 +279,12 @@ namespace BreakCup.UI
             var group = new TransformGroup();
             group.Children.Add(scale);
             group.Children.Add(shift);
-            layer.RenderTransform = group;
-            layer.RenderTransformOrigin = new Point(0.5, 0.5);
-            Children.Add(layer);
+            // 推拉挂在和屏幕一样大的容器上，不直接挂在图片上。竖屏时铺满高度的壁纸比屏幕宽得多，
+            // WPF 先按屏幕大小裁图片、再套变换，变换中心却是整张图的中心，放大时裁剪框被推向左边，
+            // 右侧露出一条深色底，跟着推拉时宽时窄（2560×1440 竖屏实测最宽 94 像素）。
+            var holder = new Grid { RenderTransform = group, RenderTransformOrigin = new Point(0.5, 0.5) };
+            holder.Children.Add(layer);
+            Children.Add(holder);
             if (!animate) return;
 
             var ease = new SineEase { EasingMode = EasingMode.EaseInOut };

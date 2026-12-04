@@ -38,13 +38,27 @@ namespace BreakCup.Platform
             // SC_SCREENSAVE 交给 DefWindowProc，系统按用户的屏保设置启动，和闲置到点时一样，「恢复时显示登录屏幕」照常生效
             window ??= new HwndSource(new HwndSourceParameters("歇一杯屏幕保护") { WindowStyle = unchecked((int)Native.WS_POPUP) });
             var sentAt = LastInputTick();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             Native.DefWindowProc(window.Handle, Native.WM_SYSCOMMAND, new IntPtr(Native.SC_SCREENSAVE), IntPtr.Zero);
-            // 设置看着没问题、屏保却没起来（比如被策略拦了）：人又没碰过键鼠，就按没屏保处理，免得屏幕一直亮着
-            var check = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            // 系统是异步拉起屏保的（实测约 1 秒），轮询 3 秒看它起没起来
+            var check = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
             check.Tick += (_, _) =>
             {
+                if (Running())
+                {
+                    check.Stop();
+                    Log.Write($"屏幕保护已启动（{clock.ElapsedMilliseconds} 毫秒）");
+                    return;
+                }
+                if (clock.Elapsed.TotalSeconds < 3) return;
                 check.Stop();
-                if (Running() || LastInputTick() != sentAt) return;
+                // 有人碰了键鼠：屏保没起来，或者刚起来就在宽限期内被唤醒，人就在电脑前，不必再锁
+                if (LastInputTick() != sentAt)
+                {
+                    Log.Write("屏幕保护没有启动，有人在用键鼠，不锁屏");
+                    return;
+                }
+                // 设置看着没问题、屏保却没起来（比如被策略拦了）：人又没碰过键鼠，就按没屏保处理，免得屏幕一直亮着
                 Log.Write("屏幕保护没有启动，改为锁屏");
                 Lock();
             };

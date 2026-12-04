@@ -73,6 +73,15 @@ namespace BreakCup.Core
         /// <summary>休息结束后启动系统屏幕保护</summary>
         public bool ScreenSaverAfterRest { get; set; }
 
+        /// <summary>与另一台电脑同步：同时预告、同时休息，重新计时两台一起生效</summary>
+        public bool SyncEnabled { get; set; }
+
+        /// <summary>另一台电脑（Mac）的地址，主机:端口，如 100.64.0.1:47631</summary>
+        public string SyncPeer { get; set; } = "";
+
+        /// <summary>两台共用的同步口令，没填就不同步</summary>
+        public string SyncToken { get; set; } = "";
+
         public static BreakSettings Default => new BreakSettings
         {
             WorkMinutes = 45,
@@ -83,7 +92,10 @@ namespace BreakCup.Core
             TipIntervalSeconds = 20,
             EnabledCategories = TipCategories.All.ToList(),
             ShowCountdownInTray = true,
-            ScreenSaverAfterRest = true
+            ScreenSaverAfterRest = true,
+            SyncEnabled = false,
+            SyncPeer = "",
+            SyncToken = ""
         };
 
         /// <summary>设置界面上步进器的取值范围</summary>
@@ -125,6 +137,8 @@ namespace BreakCup.Core
             {
                 s.EnabledCategories = TipCategories.All.ToList();
             }
+            s.SyncPeer = (SyncPeer ?? "").Trim();
+            s.SyncToken = (SyncToken ?? "").Trim();
             return s;
         }
 
@@ -144,7 +158,10 @@ namespace BreakCup.Core
             && TipIntervalSeconds == other.TipIntervalSeconds
             && EnabledCategories.SequenceEqual(other.EnabledCategories)
             && ShowCountdownInTray == other.ShowCountdownInTray
-            && ScreenSaverAfterRest == other.ScreenSaverAfterRest;
+            && ScreenSaverAfterRest == other.ScreenSaverAfterRest
+            && SyncEnabled == other.SyncEnabled
+            && SyncPeer == other.SyncPeer
+            && SyncToken == other.SyncToken;
 
         public override bool Equals(object? obj) => Equals(obj as BreakSettings);
 
@@ -171,6 +188,9 @@ namespace BreakCup.Core
             public const string EnabledCategories = "enabledCategories";
             public const string ShowCountdownInTray = "showCountdownInTray";
             public const string ScreenSaverAfterRest = "screenSaverAfterRest";
+            public const string SyncEnabled = "syncEnabled";
+            public const string SyncPeer = "syncPeer";
+            public const string SyncToken = "syncToken";
         }
 
         public SettingsStore(string keyPath = DefaultKeyPath)
@@ -198,7 +218,10 @@ namespace BreakCup.Core
                 TipIntervalSeconds = ReadDouble(key, Key.TipIntervalSeconds) ?? b.TipIntervalSeconds,
                 EnabledCategories = categories ?? b.EnabledCategories,
                 ShowCountdownInTray = ReadBool(key, Key.ShowCountdownInTray) ?? b.ShowCountdownInTray,
-                ScreenSaverAfterRest = ReadBool(key, Key.ScreenSaverAfterRest) ?? b.ScreenSaverAfterRest
+                ScreenSaverAfterRest = ReadBool(key, Key.ScreenSaverAfterRest) ?? b.ScreenSaverAfterRest,
+                SyncEnabled = ReadBool(key, Key.SyncEnabled) ?? b.SyncEnabled,
+                SyncPeer = key.GetValue(Key.SyncPeer) as string ?? b.SyncPeer,
+                SyncToken = key.GetValue(Key.SyncToken) as string ?? b.SyncToken
             }.Sanitized();
         }
 
@@ -214,6 +237,9 @@ namespace BreakCup.Core
             key.SetValue(Key.EnabledCategories, settings.EnabledCategories.Select(c => c.Key()).ToArray(), RegistryValueKind.MultiString);
             key.SetValue(Key.ShowCountdownInTray, settings.ShowCountdownInTray ? 1 : 0, RegistryValueKind.DWord);
             key.SetValue(Key.ScreenSaverAfterRest, settings.ScreenSaverAfterRest ? 1 : 0, RegistryValueKind.DWord);
+            key.SetValue(Key.SyncEnabled, settings.SyncEnabled ? 1 : 0, RegistryValueKind.DWord);
+            key.SetValue(Key.SyncPeer, settings.SyncPeer, RegistryValueKind.String);
+            key.SetValue(Key.SyncToken, settings.SyncToken, RegistryValueKind.String);
         }
 
         private static void WriteDouble(RegistryKey key, string name, double value) =>

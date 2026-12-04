@@ -27,6 +27,7 @@ struct SettingsView: View {
                     isOn: $model.settings.resetWhenAway
                 )
                 switchRow("开会时推迟休息", hint: model.meetingHint, isOn: $model.settings.deferWhenMediaInUse)
+                switchRow("与另一台电脑同步", hint: model.syncHint, isOn: $model.settings.syncEnabled)
             }
 
             section("休息屏") {

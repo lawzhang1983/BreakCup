@@ -45,7 +45,9 @@ namespace BreakCup.UI
                 SwitchRow("离开电脑视为已休息", nameof(AppModel.AwayHint), false,
                     s => s.Settings.ResetWhenAway, model.SetResetWhenAway),
                 SwitchRow("开会时推迟休息", nameof(AppModel.MeetingHint), false,
-                    s => s.Settings.DeferWhenMediaInUse, model.SetDeferWhenMediaInUse)), 14);
+                    s => s.Settings.DeferWhenMediaInUse, model.SetDeferWhenMediaInUse),
+                SwitchRow("与另一台电脑同步", nameof(AppModel.SyncHint), false,
+                    s => s.Settings.SyncEnabled, model.SetSyncEnabled)), 14);
             Add(body, Section("休息屏",
                 StepperRow("提示轮换间隔", "tip", s => $"{(int)s.TipIntervalSeconds} 秒"),
                 CategoryGrid(),

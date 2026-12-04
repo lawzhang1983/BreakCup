@@ -44,6 +44,14 @@ namespace BreakCup.Tests
                 ("SettingsTests", "sanitizedClampsAndKeepsRestBounded", SanitizedClampsAndKeepsRestBounded),
                 ("SettingsTests", "storeRoundTrip", StoreRoundTrip),
                 ("SettingsTests", "screenSaverAfterRestIsOnByDefault", ScreenSaverAfterRestIsOnByDefault),
+                ("SettingsTests", "syncIsOffByDefault", SyncIsOffByDefault),
+                ("PeerSyncTests", "usingOneMachineKeepsTheOtherCountingAndRestsTogether", UsingOneMachineKeepsTheOtherCountingAndRestsTogether),
+                ("PeerSyncTests", "restartDuringWarningRestartsBothWithoutEcho", RestartDuringWarningRestartsBothWithoutEcho),
+                ("PeerSyncTests", "restWinsAndOverlappingRestIsNotRepeated", RestWinsAndOverlappingRestIsNotRepeated),
+                ("PeerSyncTests", "staleRestartIsIgnoredWhenConnecting", StaleRestartIsIgnoredWhenConnecting),
+                ("PeerSyncTests", "warningFollowsEarlierRestAtButNotAfterLocalRestart", WarningFollowsEarlierRestAtButNotAfterLocalRestart),
+                ("PeerSyncTests", "mergeCombinesBothMachinesWhileConnected", MergeCombinesBothMachinesWhileConnected),
+                ("PeerSyncTests", "wireFormatMatchesMacFixture", WireFormatMatchesMacFixture),
                 ("ScreenSaverTests", "fallsBackToLockWithoutScreenSaver", FallsBackToLockWithoutScreenSaver),
                 ("TipTests", "libraryCoversEveryCategoryWithUniqueIDs", LibraryCoversEveryCategoryWithUniqueIds),
                 ("TipTests", "deckRotatesCategoriesWithoutRepeatsWithinRound", DeckRotatesCategoriesWithoutRepeatsWithinRound),
@@ -343,10 +351,15 @@ namespace BreakCup.Tests
                 s.EnabledCategories = new List<TipCategory> { TipCategory.Eyes, TipCategory.Hydration };
                 s.ShowCountdownInTray = false;
                 s.ScreenSaverAfterRest = false;
+                s.SyncEnabled = true;
+                s.SyncPeer = "100.64.0.1:47631";
+                s.SyncToken = "tea-for-two";
                 store.Save(s);
                 Equal(store.Load(), s);
                 using var key = Registry.CurrentUser.OpenSubKey(path);
                 Equal(key?.GetValue("screenSaverAfterRest"), (object)0);
+                Equal(key?.GetValue("syncEnabled"), (object)1);
+                Equal(key?.GetValue("syncPeer"), (object)"100.64.0.1:47631");
             }
             finally
             {
@@ -370,6 +383,223 @@ namespace BreakCup.Tests
             {
                 Registry.CurrentUser.DeleteSubKeyTree(@"Software\BreakCupTests", throwOnMissingSubKey: false);
             }
+        }
+
+        private static void SyncIsOffByDefault()
+        {
+            var path = $@"Software\BreakCupTests\{Guid.NewGuid():N}";
+            try
+            {
+                using (var key = Registry.CurrentUser.CreateSubKey(path))
+                {
+                    key.SetValue("workMinutes", "30");
+                }
+                var loaded = new SettingsStore(path).Load();
+                Expect(!loaded.SyncEnabled);
+                Expect(loaded.SyncPeer.Length == 0 && loaded.SyncToken.Length == 0);
+                var padded = BreakSettings.Default;
+                padded.SyncPeer = "  100.64.0.1:47631\n";
+                Equal(padded.Sanitized().SyncPeer, "100.64.0.1:47631");
+            }
+            finally
+            {
+                Registry.CurrentUser.DeleteSubKeyTree(@"Software\BreakCupTests", throwOnMissingSubKey: false);
+            }
+        }
+
+        // MARK: - PeerSyncTests
+
+        /// <summary>两台电脑每秒互换一次上一秒结束时的状态，再各自先跟随、后 tick。与 Mac 版测试里的 Pair 一致。</summary>
+        private sealed class Pair
+        {
+            public BreakScheduler A = null!;
+            public BreakScheduler B = null!;
+            public readonly PeerLink LinkA = new PeerLink();
+            public readonly PeerLink LinkB = new PeerLink();
+            public readonly List<(double Time, PeerFollow Follow)> FollowsB = new List<(double, PeerFollow)>();
+
+            public void Run(double from, double to, Func<double, ActivityEnvironment> envA, Func<double, ActivityEnvironment> envB)
+            {
+                for (var t = from; t <= to; t += 1)
+                {
+                    var now = At(t);
+                    var snapshotA = PeerState.Snapshot(A, envA(t), "A", now);
+                    var snapshotB = PeerState.Snapshot(B, envB(t), "B", now);
+                    LinkA.Receive(snapshotB, now);
+                    LinkB.Receive(snapshotA, now);
+                    LinkA.Follow(A, now);
+                    A.Tick(now, LinkA.Merge(envA(t), now));
+                    if (LinkB.Follow(B, now) is PeerFollow follow) FollowsB.Add((t, follow));
+                    B.Tick(now, LinkB.Merge(envB(t), now));
+                }
+            }
+        }
+
+        /// <summary>A 从 0 秒开始用，B 晚两分钟才打开；之后人只在 A 上干活，B 一直没人碰</summary>
+        private static Pair OnlyUsingA()
+        {
+            var a = new BreakScheduler(Settings(), T0);
+            Run(a, 1, 120);
+            return new Pair { A = a, B = new BreakScheduler(Settings(), At(120)) };
+        }
+
+        private static ActivityEnvironment Busy(double t) => new ActivityEnvironment();
+
+        private static ActivityEnvironment Untouched(double t) => new ActivityEnvironment(idleSeconds: t - 120);
+
+        private static void UsingOneMachineKeepsTheOtherCountingAndRestsTogether()
+        {
+            var pair = OnlyUsingA();
+            pair.Run(121, 450, Busy, Untouched);
+            // B 已经 330 秒没人碰，但人在 A 上干活，B 不能当成离开
+            Equal<BreakPhase>(pair.B.Phase, new BreakPhase.Working(At(120)));
+            Equal(pair.B.LastResetReason, WorkResetReason.Launched);
+
+            pair.Run(451, 545, Busy, Untouched);
+            // A 540 秒预告，B 下一秒跟上，休息时刻相同
+            Equal<BreakPhase>(pair.A.Phase, new BreakPhase.Warning(T0, At(600)));
+            Equal<BreakPhase>(pair.B.Phase, new BreakPhase.Warning(At(120), At(600)));
+            Expect(pair.FollowsB.Count > 0);
+            if (pair.FollowsB.Count > 0)
+            {
+                Equal(pair.FollowsB[0].Time, 541.0);
+                Equal(pair.FollowsB[0].Follow, PeerFollow.Warning);
+            }
+
+            pair.Run(546, 650, Busy, Untouched);
+            Equal<BreakPhase>(pair.A.Phase, new BreakPhase.Resting(At(600), At(900)));
+            Equal<BreakPhase>(pair.B.Phase, new BreakPhase.Resting(At(600), At(900)));
+
+            pair.Run(651, 905, Busy, Untouched);
+            Equal<BreakPhase>(pair.A.Phase, new BreakPhase.Working(At(900)));
+            Equal<BreakPhase>(pair.B.Phase, new BreakPhase.Working(At(900)));
+            Equal(pair.B.LastResetReason, WorkResetReason.RestFinished);
+            // 休息结束后没有再被对方拉回休息屏
+            Expect(!pair.FollowsB.Any(f => f.Follow == PeerFollow.Rest));
+        }
+
+        private static void RestartDuringWarningRestartsBothWithoutEcho()
+        {
+            var pair = OnlyUsingA();
+            pair.Run(121, 545, Busy, Untouched);
+            Equal(pair.B.SecondsUntilRest(At(545)), (double?)55);
+
+            // 在 A 上点「重新计时」
+            pair.A.RestartWork(At(546));
+            pair.Run(546, 550, Busy, Untouched);
+            Equal<BreakPhase>(pair.A.Phase, new BreakPhase.Working(At(546)));
+            Equal(pair.A.ManualRestartAt, (DateTime?)At(546));
+            Equal<BreakPhase>(pair.B.Phase, new BreakPhase.Working(At(546)));
+            Equal(pair.B.LastResetReason, WorkResetReason.Manual);
+            // 跟着重新计时的一方不回传，A 不会被自己的点击再清零一次
+            Equal(pair.B.ManualRestartAt, (DateTime?)null);
+
+            pair.Run(551, 1080, Busy, Untouched);
+            Equal<BreakPhase>(pair.A.Phase, new BreakPhase.Working(At(546)));
+            Expect(!pair.B.IsResting);
+        }
+
+        private static void RestWinsAndOverlappingRestIsNotRepeated()
+        {
+            var link = new PeerLink();
+            var local = new BreakScheduler(Settings(), T0);
+            link.Receive(new PeerState { Host = "B", SentAt = At(150), Phase = PeerState.PhaseKind.Resting, PhaseStartedAt = At(100), Until = At(400) }, At(150));
+            Equal(link.Follow(local, At(150)), (PeerFollow?)PeerFollow.Rest);
+            Equal<BreakPhase>(local.Phase, new BreakPhase.Resting(At(100), At(400)));
+
+            // 两台各自到点休息，结束时刻差零点几秒：本机先结束，对方还在休息，不再跟进去
+            var mine = new BreakScheduler(Settings(), T0);
+            mine.StartRestNow(At(100));
+            mine.Tick(At(400), new ActivityEnvironment());
+            Equal<BreakPhase>(mine.Phase, new BreakPhase.Working(At(400)));
+            var link2 = new PeerLink();
+            link2.Receive(new PeerState { Host = "B", SentAt = At(400.25), Phase = PeerState.PhaseKind.Resting, PhaseStartedAt = At(100.5), Until = At(400.5) }, At(400.25));
+            Equal(link2.Follow(mine, At(400.25)), (PeerFollow?)null);
+            Expect(!mine.IsResting);
+        }
+
+        private static void StaleRestartIsIgnoredWhenConnecting()
+        {
+            var link = new PeerLink();
+            var local = new BreakScheduler(Settings(), At(3000));
+            link.Receive(new PeerState { Host = "B", SentAt = At(3100), Phase = PeerState.PhaseKind.Working, PhaseStartedAt = At(2500), ManualRestartAt = At(2500) }, At(3100));
+            Equal(link.Follow(local, At(3100)), (PeerFollow?)null);
+            link.Receive(new PeerState { Host = "B", SentAt = At(3101), Phase = PeerState.PhaseKind.Working, PhaseStartedAt = At(3050), ManualRestartAt = At(3050) }, At(3101));
+            Equal(link.Follow(local, At(3101)), (PeerFollow?)null);
+            Equal<BreakPhase>(local.Phase, new BreakPhase.Working(At(3000)));
+        }
+
+        private static void WarningFollowsEarlierRestAtButNotAfterLocalRestart()
+        {
+            var local = new BreakScheduler(Settings(), T0);
+            Run(local, 1, 541);
+            Equal<BreakPhase>(local.Phase, new BreakPhase.Warning(T0, At(600)));
+            var link = new PeerLink();
+            link.Receive(new PeerState { Host = "B", SentAt = At(541), Phase = PeerState.PhaseKind.Warning, PhaseStartedAt = At(530), RestAt = At(590) }, At(541));
+            Equal(link.Follow(local, At(541)), (PeerFollow?)null);
+            Equal<BreakPhase>(local.Phase, new BreakPhase.Warning(T0, At(590)));
+
+            // 对方 540 秒开始预告，本机 560 秒点过重新计时：不跟这次预告
+            var restarted = new BreakScheduler(Settings(), T0);
+            restarted.RestartWork(At(560));
+            var link2 = new PeerLink();
+            link2.Receive(new PeerState { Host = "B", SentAt = At(561), Phase = PeerState.PhaseKind.Warning, PhaseStartedAt = At(540), RestAt = At(600) }, At(561));
+            Equal(link2.Follow(restarted, At(561)), (PeerFollow?)null);
+            Equal<BreakPhase>(restarted.Phase, new BreakPhase.Working(At(560)));
+        }
+
+        private static void MergeCombinesBothMachinesWhileConnected()
+        {
+            var link = new PeerLink();
+            var local = new ActivityEnvironment(idleSeconds: 400, mediaInUse: false, screenLocked: true);
+            link.Receive(new PeerState { Host = "B", SentAt = At(100), Phase = PeerState.PhaseKind.Working, PhaseStartedAt = T0,
+                IdleSeconds = 10, MediaInUse = true, ScreenLocked = false }, At(100));
+            var merged = link.Merge(local, At(102));
+            Equal(merged.IdleSeconds, 12.0);
+            Expect(merged.MediaInUse);
+            Expect(!merged.ScreenLocked);
+            // 10 秒没收到就当断开，按本机自己的算
+            Expect(!link.IsConnected(At(111)));
+            Expect(ReferenceEquals(link.Merge(local, At(111)), local) || link.Merge(local, At(111)).IdleSeconds == 400);
+
+            link.Receive(new PeerState { Host = "B", SentAt = At(200), Phase = PeerState.PhaseKind.Working, PhaseStartedAt = T0, ScreenLocked = true }, At(200));
+            Expect(link.Merge(local, At(200)).ScreenLocked);
+        }
+
+        private static void WireFormatMatchesMacFixture()
+        {
+            // 与 Mac 版测试用同一段 JSON
+            const string fixture = "{\"v\":1,\"host\":\"WIN-DESK\",\"sentAt\":1800000100.5,\"phase\":\"warning\",\"phaseStartedAt\":1800000040,\"restAt\":1800000100,\"manualRestartAt\":1799999000,\"idleSeconds\":12.5,\"mediaInUse\":true,\"screenLocked\":false,\"workMinutes\":45,\"restMinutes\":5,\"extra\":\"ignored\"}";
+            var state = PeerWire.Decode(fixture);
+            Expect(state != null);
+            if (state != null)
+            {
+                Equal(state.Host, "WIN-DESK");
+                Equal(state.Phase, PeerState.PhaseKind.Warning);
+                Equal(PeerWire.ToUnix(state.SentAt), 1_800_000_100.5);
+                Equal(PeerWire.ToUnix(state.PhaseStartedAt), 1_800_000_040.0);
+                Equal(state.RestAt.HasValue ? PeerWire.ToUnix(state.RestAt.Value) : 0, 1_800_000_100.0);
+                Equal(state.Until, (DateTime?)null);
+                Equal(state.ManualRestartAt.HasValue ? PeerWire.ToUnix(state.ManualRestartAt.Value) : 0, 1_799_999_000.0);
+                Equal(state.IdleSeconds, 12.5);
+                Expect(state.MediaInUse && !state.ScreenLocked);
+                Equal(state.WorkMinutes, 45.0);
+                Equal(state.RestMinutes, 5.0);
+                // 解出来的是本机时间，与 DateTime.Now 同口径
+                Equal(state.SentAt.Kind, DateTimeKind.Local);
+            }
+
+            var t0 = PeerWire.FromUnix(1_800_000_000);
+            var resting = new PeerState { Host = "Mac \"工作室\"", SentAt = t0.AddSeconds(700.5), Phase = PeerState.PhaseKind.Resting,
+                PhaseStartedAt = t0.AddSeconds(600), Until = t0.AddSeconds(900), IdleSeconds = 3, ScreenLocked = true, WorkMinutes = 50, RestMinutes = 8 };
+            Equal(PeerWire.Decode(PeerWire.Encode(resting)), resting);
+            // UTC 时间编码出的 Unix 秒与本机时间一致
+            Equal(PeerWire.ToUnix(t0.ToUniversalTime()), 1_800_000_000.0);
+
+            Equal(PeerWire.Decode("{\"v\":1,\"phase\":\"napping\",\"sentAt\":1,\"phaseStartedAt\":1}"), null);
+            Equal(PeerWire.Decode("{\"v\":1,\"phase\":\"working\",\"sentAt\":1}"), null);
+            Equal(PeerWire.Decode("not json"), null);
+            Equal(PeerWire.Decode("{\"v\":1,\"phase\":\"working\",\"sentAt\":1,\"phaseStartedAt\":1,\"nested\":{\"a\":[1,2,{\"b\":null}]}}")?.Phase, PeerState.PhaseKind.Working);
         }
 
         // MARK: - ScreenSaverTests

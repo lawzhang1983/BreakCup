@@ -49,6 +49,12 @@ public struct BreakSettings: Equatable, Sendable {
     public var showCountdownInMenuBar: Bool
     /// 休息结束后启动系统屏幕保护
     public var screenSaverAfterRest: Bool
+    /// 与另一台电脑同步：同时预告、同时休息，重新计时两台一起生效
+    public var syncEnabled: Bool
+    /// 另一台电脑的地址（主机:端口）。Mac 负责监听，这一项只有 Windows 版用得上
+    public var syncPeer: String
+    /// 两台共用的同步口令，没填就不同步
+    public var syncToken: String
 
     public init(
         workMinutes: Double,
@@ -59,7 +65,10 @@ public struct BreakSettings: Equatable, Sendable {
         tipIntervalSeconds: Double,
         enabledCategories: [TipCategory],
         showCountdownInMenuBar: Bool,
-        screenSaverAfterRest: Bool
+        screenSaverAfterRest: Bool,
+        syncEnabled: Bool = false,
+        syncPeer: String = "",
+        syncToken: String = ""
     ) {
         self.workMinutes = workMinutes
         self.restMinutes = restMinutes
@@ -70,6 +79,9 @@ public struct BreakSettings: Equatable, Sendable {
         self.enabledCategories = enabledCategories
         self.showCountdownInMenuBar = showCountdownInMenuBar
         self.screenSaverAfterRest = screenSaverAfterRest
+        self.syncEnabled = syncEnabled
+        self.syncPeer = syncPeer
+        self.syncToken = syncToken
     }
 
     public static let `default` = BreakSettings(
@@ -111,6 +123,8 @@ public struct BreakSettings: Equatable, Sendable {
         if s.enabledCategories.isEmpty {
             s.enabledCategories = TipCategory.allCases
         }
+        s.syncPeer = syncPeer.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.syncToken = syncToken.trimmingCharacters(in: .whitespacesAndNewlines)
         return s
     }
 
@@ -134,6 +148,9 @@ public final class SettingsStore {
         static let enabledCategories = "enabledCategories"
         static let showCountdownInMenuBar = "showCountdownInMenuBar"
         static let screenSaverAfterRest = "screenSaverAfterRest"
+        static let syncEnabled = "syncEnabled"
+        static let syncPeer = "syncPeer"
+        static let syncToken = "syncToken"
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -153,7 +170,10 @@ public final class SettingsStore {
             tipIntervalSeconds: double(Key.tipIntervalSeconds) ?? base.tipIntervalSeconds,
             enabledCategories: categories,
             showCountdownInMenuBar: bool(Key.showCountdownInMenuBar) ?? base.showCountdownInMenuBar,
-            screenSaverAfterRest: bool(Key.screenSaverAfterRest) ?? base.screenSaverAfterRest
+            screenSaverAfterRest: bool(Key.screenSaverAfterRest) ?? base.screenSaverAfterRest,
+            syncEnabled: bool(Key.syncEnabled) ?? base.syncEnabled,
+            syncPeer: defaults.string(forKey: Key.syncPeer) ?? base.syncPeer,
+            syncToken: defaults.string(forKey: Key.syncToken) ?? base.syncToken
         ).sanitized()
     }
 
@@ -167,6 +187,9 @@ public final class SettingsStore {
         defaults.set(settings.enabledCategories.map(\.rawValue), forKey: Key.enabledCategories)
         defaults.set(settings.showCountdownInMenuBar, forKey: Key.showCountdownInMenuBar)
         defaults.set(settings.screenSaverAfterRest, forKey: Key.screenSaverAfterRest)
+        defaults.set(settings.syncEnabled, forKey: Key.syncEnabled)
+        defaults.set(settings.syncPeer, forKey: Key.syncPeer)
+        defaults.set(settings.syncToken, forKey: Key.syncToken)
     }
 
     private func double(_ key: String) -> Double? {

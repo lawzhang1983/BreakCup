@@ -50,6 +50,7 @@ namespace BreakCup.UI
             }
             model.Refresh(scheduler, new Core.MediaState(microphoneUsers: new[] { "Microsoft Teams" }), now);
             model.TodayRestCount = 3;
+            model.SyncHint = "两台电脑同时预告、同时休息，在任一台点「重新计时」两台一起生效\n两台都没人碰才算离开，任一台在开会都先不休息\n已连上 MacBook Pro · 往返 27 毫秒";
             var hints = new List<string>();
             foreach (var (name, dark) in new[] { ("settings-light.png", false), ("settings-dark.png", true) })
             {

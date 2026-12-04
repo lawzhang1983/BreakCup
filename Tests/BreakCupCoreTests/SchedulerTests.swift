@@ -241,9 +241,26 @@ struct SettingsTests {
         s.enabledCategories = [.eyes, .hydration]
         s.showCountdownInMenuBar = false
         s.screenSaverAfterRest = false
+        s.syncEnabled = true
+        s.syncPeer = "100.64.0.1:47631"
+        s.syncToken = "tea-for-two"
         store.save(s)
         #expect(store.load() == s)
         #expect(defaults.object(forKey: "screenSaverAfterRest") as? Bool == false)
+        #expect(defaults.string(forKey: "syncToken") == "tea-for-two")
+    }
+
+    @Test func syncIsOffByDefault() throws {
+        let suite = "breakcup.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(30, forKey: "workMinutes")
+        let loaded = SettingsStore(defaults: defaults).load()
+        #expect(!loaded.syncEnabled)
+        #expect(loaded.syncPeer.isEmpty && loaded.syncToken.isEmpty)
+        var padded = BreakSettings.default
+        padded.syncPeer = "  100.64.0.1:47631\n"
+        #expect(padded.sanitized().syncPeer == "100.64.0.1:47631")
     }
 
     @Test func screenSaverAfterRestIsOnByDefault() throws {

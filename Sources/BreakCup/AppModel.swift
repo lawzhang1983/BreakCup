@@ -33,6 +33,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var meetingHint = ""
     /// 「休息结束后启动屏幕保护」的悬停说明，带上当前的锁屏密码设置
     @Published private(set) var screenSaverHint = AppModel.screenSaverHint(.unknown)
+    /// 「与另一台电脑同步」的悬停说明，带上连接状态
+    @Published var syncHint = ""
     @Published var todayRestCount = 0
     @Published private(set) var launchAtLogin = LoginItem.isEnabled
     @Published private(set) var loginItemNote: String? = LoginItem.note
