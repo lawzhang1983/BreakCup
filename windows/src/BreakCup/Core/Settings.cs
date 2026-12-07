@@ -92,7 +92,7 @@ namespace BreakCup.Core
             TipIntervalSeconds = 20,
             EnabledCategories = TipCategories.All.ToList(),
             ShowCountdownInTray = true,
-            ScreenSaverAfterRest = true,
+            ScreenSaverAfterRest = false,
             SyncEnabled = false,
             SyncPeer = "",
             SyncToken = ""

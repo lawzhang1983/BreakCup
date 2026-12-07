@@ -111,7 +111,8 @@ final class AppModel: ObservableObject {
 
     nonisolated private static func screenSaverHint(_ delay: ScreenLockDelay) -> String {
         var lines = [
-            "休息屏收起后接着启动系统屏幕保护，人走开了屏幕也不会一直亮着内容",
+            "默认关闭：休息屏收起后直接回到桌面",
+            "打开后接着启动系统屏幕保护，人走开了屏幕也不会一直亮着内容",
             "唤醒时要不要输密码，看「系统设置 › 锁定屏幕」"
         ]
         if delay != .unknown { lines.append("当前：\(delay.summary)") }

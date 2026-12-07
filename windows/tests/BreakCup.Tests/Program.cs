@@ -43,7 +43,7 @@ namespace BreakCup.Tests
                 ("SchedulerTests", "secondsUntilRestAndWorked", SecondsUntilRestAndWorked),
                 ("SettingsTests", "sanitizedClampsAndKeepsRestBounded", SanitizedClampsAndKeepsRestBounded),
                 ("SettingsTests", "storeRoundTrip", StoreRoundTrip),
-                ("SettingsTests", "screenSaverAfterRestIsOnByDefault", ScreenSaverAfterRestIsOnByDefault),
+                ("SettingsTests", "screenSaverAfterRestIsOffByDefault", ScreenSaverAfterRestIsOffByDefault),
                 ("SettingsTests", "syncIsOffByDefault", SyncIsOffByDefault),
                 ("PeerSyncTests", "usingOneMachineKeepsTheOtherCountingAndRestsTogether", UsingOneMachineKeepsTheOtherCountingAndRestsTogether),
                 ("PeerSyncTests", "restartDuringWarningRestartsBothWithoutEcho", RestartDuringWarningRestartsBothWithoutEcho),
@@ -350,14 +350,14 @@ namespace BreakCup.Tests
                 s.WarningSeconds = 22.5;
                 s.EnabledCategories = new List<TipCategory> { TipCategory.Eyes, TipCategory.Hydration };
                 s.ShowCountdownInTray = false;
-                s.ScreenSaverAfterRest = false;
+                s.ScreenSaverAfterRest = true;
                 s.SyncEnabled = true;
                 s.SyncPeer = "100.64.0.1:47631";
                 s.SyncToken = "tea-for-two";
                 store.Save(s);
                 Equal(store.Load(), s);
                 using var key = Registry.CurrentUser.OpenSubKey(path);
-                Equal(key?.GetValue("screenSaverAfterRest"), (object)0);
+                Equal(key?.GetValue("screenSaverAfterRest"), (object)1);
                 Equal(key?.GetValue("syncEnabled"), (object)1);
                 Equal(key?.GetValue("syncPeer"), (object)"100.64.0.1:47631");
             }
@@ -367,7 +367,7 @@ namespace BreakCup.Tests
             }
         }
 
-        private static void ScreenSaverAfterRestIsOnByDefault()
+        private static void ScreenSaverAfterRestIsOffByDefault()
         {
             var path = $@"Software\BreakCupTests\{Guid.NewGuid():N}";
             try
@@ -376,7 +376,13 @@ namespace BreakCup.Tests
                 {
                     key.SetValue("workMinutes", "30");
                 }
-                // 旧版本存下的设置里没有这个值，升级后也要按默认打开
+                // 默认休息屏收起直接回到桌面；旧版本存下的设置里没有这个值，也按默认关闭
+                Expect(!BreakSettings.Default.ScreenSaverAfterRest);
+                Expect(!new SettingsStore(path).Load().ScreenSaverAfterRest);
+                using (var key = Registry.CurrentUser.OpenSubKey(path, writable: true))
+                {
+                    key!.SetValue("screenSaverAfterRest", 1, RegistryValueKind.DWord);
+                }
                 Expect(new SettingsStore(path).Load().ScreenSaverAfterRest);
             }
             finally

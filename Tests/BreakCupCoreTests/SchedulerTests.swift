@@ -240,13 +240,13 @@ struct SettingsTests {
         s.restMinutes = 8
         s.enabledCategories = [.eyes, .hydration]
         s.showCountdownInMenuBar = false
-        s.screenSaverAfterRest = false
+        s.screenSaverAfterRest = true
         s.syncEnabled = true
         s.syncPeer = "100.64.0.1:47631"
         s.syncToken = "tea-for-two"
         store.save(s)
         #expect(store.load() == s)
-        #expect(defaults.object(forKey: "screenSaverAfterRest") as? Bool == false)
+        #expect(defaults.object(forKey: "screenSaverAfterRest") as? Bool == true)
         #expect(defaults.string(forKey: "syncToken") == "tea-for-two")
     }
 
@@ -263,12 +263,15 @@ struct SettingsTests {
         #expect(padded.sanitized().syncPeer == "100.64.0.1:47631")
     }
 
-    @Test func screenSaverAfterRestIsOnByDefault() throws {
+    @Test func screenSaverAfterRestIsOffByDefault() throws {
         let suite = "breakcup.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(30, forKey: "workMinutes")
-        // 旧版本存下的设置里没有这个键，升级后也要按默认打开
+        // 默认休息屏收起直接回到桌面；旧版本存下的设置里没有这个键，也按默认关闭
+        #expect(!BreakSettings.default.screenSaverAfterRest)
+        #expect(!SettingsStore(defaults: defaults).load().screenSaverAfterRest)
+        defaults.set(true, forKey: "screenSaverAfterRest")
         #expect(SettingsStore(defaults: defaults).load().screenSaverAfterRest)
     }
 }

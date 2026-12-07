@@ -93,7 +93,7 @@ public struct BreakSettings: Equatable, Sendable {
         tipIntervalSeconds: 20,
         enabledCategories: TipCategory.allCases,
         showCountdownInMenuBar: true,
-        screenSaverAfterRest: true
+        screenSaverAfterRest: false
     )
 
     /// 设置界面上步进器的取值范围
