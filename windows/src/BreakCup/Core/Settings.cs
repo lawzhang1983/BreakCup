@@ -76,7 +76,7 @@ namespace BreakCup.Core
         /// <summary>与另一台电脑同步：同时预告、同时休息，重新计时两台一起生效</summary>
         public bool SyncEnabled { get; set; }
 
-        /// <summary>另一台电脑（Mac）的地址，主机:端口，如 100.64.0.1:47631</summary>
+        /// <summary>同一局域网里 Mac 的地址，主机:端口；填 Mac 的局域网名（如 MacBook.local:47631）换了 IP 也能找到</summary>
         public string SyncPeer { get; set; } = "";
 
         /// <summary>两台共用的同步口令，没填就不同步</summary>

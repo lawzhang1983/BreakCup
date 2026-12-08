@@ -19,15 +19,21 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.1</string>
+    <string>1.2.0</string>
     <key>CFBundleVersion</key>
-    <string>7</string>
+    <string>8</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.healthcare-fitness</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_breakcup._tcp</string>
+    </array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>歇一杯要和同一局域网里的另一台电脑同步倒计时：同时预告、同时休息。</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>

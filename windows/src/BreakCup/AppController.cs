@@ -139,7 +139,8 @@ namespace BreakCup
             if (connected == peerConnected) return;
             peerConnected = connected;
             var name = link.Peer?.Host is string host && host.Length > 0 ? host : "另一台电脑";
-            Log.Write(connected ? $"已与 {name} 同步" : $"与 {name} 断开，本机独立计时（{sync.LastError ?? "没有回应"}）");
+            var rtt = sync.RoundTripMilliseconds is double ms ? $"，往返 {Math.Round(ms)} 毫秒" : "";
+            Log.Write(connected ? $"已与 {name} 同步（{sync.Peer}{rtt}）" : $"与 {name} 断开，本机独立计时（{sync.LastError ?? "没有回应"}）");
         }
 
         private string SyncHint(DateTime now)
@@ -147,13 +148,14 @@ namespace BreakCup
             var lines = new System.Collections.Generic.List<string>
             {
                 "两台电脑同时预告、同时休息，在任一台点「重新计时」两台一起生效",
-                "两台都没人碰才算离开，任一台在开会都先不休息"
+                "两台都没人碰才算离开，任一台在开会都先不休息",
+                "只在同一个局域网里同步，带出门就各自计时"
             };
             var settings = scheduler.Settings;
             if (!settings.SyncEnabled) return string.Join("\n", lines);
             if (settings.SyncPeer.Length == 0 || settings.SyncToken.Length == 0)
             {
-                lines.Add(@"还没设 Mac 地址或同步口令：注册表 HKCU\Software\BreakCup 的 syncPeer、syncToken");
+                lines.Add(@"还没设 Mac 地址或同步口令：注册表 HKCU\Software\BreakCup 的 syncPeer（Mac 面板上显示的局域网地址，如 MacBook.local:47631）、syncToken");
             }
             else if (link.IsConnected(now) && link.Peer is PeerState peer)
             {
@@ -167,7 +169,7 @@ namespace BreakCup
             else
             {
                 var reason = sync.LastError is string error ? $"（{error}）" : "";
-                lines.Add($"连不上 {sync.Peer}{reason}，本机独立计时");
+                lines.Add($"连不上 {sync.Peer}{reason}，本机独立计时；两台要在同一个局域网，Mac 要开着本地网络权限");
             }
             return string.Join("\n", lines);
         }

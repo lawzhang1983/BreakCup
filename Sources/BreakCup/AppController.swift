@@ -23,6 +23,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var peerConnected = false
     /// 「系统设置 › 通用 › 关于本机」里的电脑名；Host.current() 会做反向解析，可能卡住主线程，不用它
     private let hostName = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
+    private var peerAddress = ""
 
     override init() {
         let settings = store.load()
@@ -80,7 +81,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         var environment = local
         if sync.isRunning {
             // 先按另一台的状态跟随（休息、重新计时、预告），再用两台合起来的环境推进本机
-            if let latest = sync.latestPeer() { link.receive(latest.state, at: latest.receivedAt) }
+            if let latest = sync.latestPeer() {
+                link.receive(latest.state, at: latest.receivedAt)
+                peerAddress = latest.address
+            }
             if let follow = link.follow(into: &scheduler, now: now), let peer = link.peer {
                 Log.write("跟着 \(peer.host) \(follow.logText)")
             }
@@ -116,13 +120,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard connected != peerConnected else { return }
         peerConnected = connected
         let name = link.peer?.host ?? "另一台电脑"
-        Log.write(connected ? "已与 \(name) 同步" : "与 \(name) 断开，本机独立计时")
+        Log.write(connected ? "已与 \(name) 同步（\(peerAddress)）" : "与 \(name) 断开，本机独立计时")
     }
 
     private func syncHint(now: Date) -> String {
         var lines = [
             "两台电脑同时预告、同时休息，在任一台点「重新计时」两台一起生效",
-            "两台都没人碰才算离开，任一台在开会都先不休息"
+            "两台都没人碰才算离开，任一台在开会都先不休息",
+            "只在同一个局域网里同步，带出门就各自计时"
         ]
         let settings = scheduler.settings
         if !settings.syncEnabled {
@@ -132,14 +137,20 @@ final class AppController: NSObject, NSApplicationDelegate {
             lines.append("还没设同步口令：defaults write com.lawzhang.breakcup syncToken <口令>，两台填同一个")
         } else if let failure = sync.lastFailure {
             lines.append(failure)
+        } else if sync.isLocalNetworkDenied {
+            lines.append("本地网络权限没开，Windows 连不进来：系统设置 › 隐私与安全性 › 本地网络，打开「歇一杯」")
         } else if link.isConnected(now: now), let peer = link.peer {
-            lines.append("已连上 \(peer.host)")
+            lines.append("已连上 \(peer.host)（\(peerAddress)）")
             if peer.workMinutes != settings.workMinutes || peer.restMinutes != settings.restMinutes {
                 lines.append("两台的时长不一样：\(peer.host) 是 \(BreakFormat.minutes(peer.workMinutes)) / \(BreakFormat.minutes(peer.restMinutes))")
             }
         } else {
-            let address = SyncServer.tailscaleAddress().map { "\($0):\(PeerWire.defaultPort)" } ?? "Tailscale 地址:\(PeerWire.defaultPort)"
-            lines.append("等另一台电脑连过来，本机地址 \(address)")
+            if let address = SyncServer.lanAddress() {
+                let name = (SCDynamicStoreCopyLocalHostName(nil) as String?).map { "\($0).local:\(PeerWire.defaultPort)（\(address)）" }
+                lines.append("等另一台电脑连过来，本机地址 \(name ?? "\(address):\(PeerWire.defaultPort)")")
+            } else {
+                lines.append("没连上局域网，本机独立计时")
+            }
         }
         return lines.joined(separator: "\n")
     }

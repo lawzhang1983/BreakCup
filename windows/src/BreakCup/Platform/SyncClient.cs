@@ -11,7 +11,8 @@ namespace BreakCup.Platform
     /// <summary>
     /// 两台电脑同步时 Windows 这一侧：每秒把本机状态 POST 给 Mac，顺手取回 Mac 的状态。
     /// 只有出站连接，Windows 不开任何入站端口，也就不用动防火墙。
-    /// 不走系统代理：Tailscale 地址经代理转一圈会超时。
+    /// 只在同一局域网里连 Mac：地址填 Mac 的局域网名（xxx.local，Windows 自带解析）或局域网 IP。
+    /// 不走系统代理：局域网地址经代理转一圈会超时；代理软件的 TUN 模式一般不接管局域网网段，直接走网卡。
     /// </summary>
     internal sealed class SyncClient
     {

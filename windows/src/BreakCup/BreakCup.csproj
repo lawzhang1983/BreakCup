@@ -15,7 +15,7 @@
     <RootNamespace>BreakCup</RootNamespace>
     <AssemblyName>BreakCup</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
     <Product>歇一杯</Product>
     <AssemblyTitle>歇一杯 BreakCup</AssemblyTitle>
     <Description>久坐强制休息</Description>

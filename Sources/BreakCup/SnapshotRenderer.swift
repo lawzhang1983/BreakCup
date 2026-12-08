@@ -42,7 +42,7 @@ enum SnapshotRenderer {
         }
         model.refresh(scheduler: scheduler, media: MediaState(screenCaptureAudio: true), now: now)
         model.todayRestCount = 3
-        model.syncHint = "两台电脑同时预告、同时休息，在任一台点「重新计时」两台一起生效\n两台都没人碰才算离开，任一台在开会都先不休息\n已连上 WIN-DESK"
+        model.syncHint = "两台电脑同时预告、同时休息，在任一台点「重新计时」两台一起生效\n两台都没人碰才算离开，任一台在开会都先不休息\n只在同一个局域网里同步，带出门就各自计时\n已连上 WIN-DESK（192.168.1.20）"
         // 锁屏密码设置在后台读，等它回来再画面板
         model.refreshScreenSaverHint()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
